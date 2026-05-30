@@ -379,7 +379,7 @@
   <div class="header">
     <div class="header-left">
       <div class="header-icon">✨</div>
-      <h1>Claude Chat</h1>
+      <h1>AI Chat</h1>
     </div>
     <div class="header-actions">
       <button class="icon-btn" id="btnSettings" title="设置" aria-label="设置">⚙️</button>
@@ -389,14 +389,19 @@
 
   <!-- Settings -->
   <div class="settings-panel" id="settingsPanel">
+    <label>模型提供商</label>
+    <select id="providerSelect">
+      <option value="anthropic">🟣 Anthropic (Claude)</option>
+      <option value="deepseek">🟢 DeepSeek (深度求索)</option>
+    </select>
     <label>API Key</label>
-    <input type="password" id="apiKey" placeholder="sk-ant-api03-...">
+    <input type="password" id="apiKey" placeholder="输入 API Key...">
     <label>模型</label>
     <select id="modelSelect">
-      <option value="claude-sonnet-4-6">Claude Sonnet 4.6</option>
-      <option value="claude-opus-4-8">Claude Opus 4.8</option>
-      <option value="claude-haiku-4-5">Claude Haiku 4.5</option>
+      <!-- Filled dynamically by provider -->
     </select>
+    <label style="margin-top:4px;">自定义 API 地址 <span style="font-weight:400;color:#666;">(可选)</span></label>
+    <input type="text" id="customBaseUrl" placeholder="默认自动填写，亦可输入自定义地址">
     <div class="settings-row">
       <button class="btn btn-primary" id="btnSave">💾 保存设置</button>
       <button class="btn btn-ghost" id="btnExport">📋 导出对话</button>
@@ -436,7 +441,74 @@
     const $settings = document.getElementById('settingsPanel');
     const $apiKey = document.getElementById('apiKey');
     const $model = document.getElementById('modelSelect');
+    const $provider = document.getElementById('providerSelect');
+    const $customBaseUrl = document.getElementById('customBaseUrl');
     const $toast = document.getElementById('toast');
+
+    // ---- Provider config ----
+    const PROVIDERS = {
+      anthropic: {
+        name: 'Anthropic',
+        defaultBaseUrl: 'https://api.anthropic.com/v1/messages',
+        defaultModel: 'claude-sonnet-4-6',
+        models: [
+          { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+          { id: 'claude-opus-4-8', name: 'Claude Opus 4.8' },
+          { id: 'claude-haiku-4-5', name: 'Claude Haiku 4.5' },
+          { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5' },
+        ],
+        keyPrefix: 'sk-ant-',
+        placeholder: 'sk-ant-api03-...',
+        buildRequest(model, messages) {
+          return [getBaseUrl(), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': getApiKey(),
+              'anthropic-version': '2023-06-01',
+              'anthropic-dangerous-direct-browser-access': 'true'
+            },
+            body: JSON.stringify({
+              model,
+              max_tokens: 4096,
+              messages
+            })
+          }];
+        },
+        parseResponse(data) {
+          return data.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+        }
+      },
+      deepseek: {
+        name: 'DeepSeek',
+        defaultBaseUrl: 'https://api.deepseek.com/v1/chat/completions',
+        defaultModel: 'deepseek-chat',
+        models: [
+          { id: 'deepseek-chat', name: 'DeepSeek-V3 (通用)' },
+          { id: 'deepseek-reasoner', name: 'DeepSeek-R1 (推理)' },
+        ],
+        keyPrefix: 'sk-',
+        placeholder: 'sk-xxxxxxxxxxxxxxxx...',
+        buildRequest(model, messages) {
+          return [getBaseUrl(), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${getApiKey()}`
+            },
+            body: JSON.stringify({
+              model,
+              messages,
+              max_tokens: 4096,
+              temperature: 0.7
+            })
+          }];
+        },
+        parseResponse(data) {
+          return data.choices?.map(c => c.message?.content).join('\n') || '';
+        }
+      }
+    };
 
     // ---- State ----
     let messages = []; // { role: 'user'|'assistant', content: str }
@@ -451,24 +523,50 @@
       }
     }
 
+    function getProvider() { return localStorage.getItem('provider') || 'deepseek'; }
+    function getApiKey() { return localStorage.getItem('api_key') || ''; }
+    function getModel() { return localStorage.getItem('model') || 'deepseek-chat'; }
+    function getBaseUrl() { return localStorage.getItem('base_url') || PROVIDERS[getProvider()].defaultBaseUrl; }
+
+    function populateModels(provider) {
+      $model.innerHTML = '';
+      PROVIDERS[provider].models.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.name;
+        $model.appendChild(opt);
+      });
+    }
+
     function loadSettings() {
-      const key = localStorage.getItem('claude_api_key') || '';
-      const model = localStorage.getItem('claude_model') || 'claude-sonnet-4-6';
-      $apiKey.value = key;
-      $model.value = model;
-      if (key) $send.disabled = false;
+      const provider = getProvider();
+      $provider.value = provider;
+      populateModels(provider);
+      $model.value = getModel();
+      $apiKey.value = getApiKey();
+      $apiKey.placeholder = PROVIDERS[provider].placeholder;
+      $customBaseUrl.value = localStorage.getItem('base_url') || '';
+      if (getApiKey()) $send.disabled = false;
     }
 
     function saveSettings() {
-      localStorage.setItem('claude_api_key', $apiKey.value.trim());
-      localStorage.setItem('claude_model', $model.value);
+      localStorage.setItem('provider', $provider.value);
+      localStorage.setItem('api_key', $apiKey.value.trim());
+      localStorage.setItem('model', $model.value);
+      localStorage.setItem('base_url', $customBaseUrl.value.trim());
       $settings.classList.remove('show');
       if ($apiKey.value.trim()) $send.disabled = false;
       toast('✅ 设置已保存');
     }
 
-    function getApiKey() { return localStorage.getItem('claude_api_key') || ''; }
-    function getModel() { return localStorage.getItem('claude_model') || 'claude-sonnet-4-6'; }
+    // Provider switch → update models & placeholder
+    $provider.addEventListener('change', () => {
+      const p = $provider.value;
+      populateModels(p);
+      $model.value = PROVIDERS[p].defaultModel;
+      $apiKey.placeholder = PROVIDERS[p].placeholder;
+      $customBaseUrl.placeholder = PROVIDERS[p].defaultBaseUrl;
+    });
 
     function loadHistory() {
       try {
@@ -492,8 +590,8 @@
         $chat.innerHTML = `
           <div class="empty-state">
             <div class="empty-icon">💬</div>
-            <h2>你好，我是 Claude</h2>
-            <p>随时向我提问，我会尽力帮助你</p>
+            <h2>你好，我是 AI 助手</h2>
+            <p>支持 DeepSeek、Claude 等多种模型</p>
             <div class="quick-prompts">
               <span class="quick-pill" data-prompt="用简单的话解释一下人工智能">🤖 什么是AI？</span>
               <span class="quick-pill" data-prompt="帮我写一段 Python 代码，计算斐波那契数列">🐍 写段代码</span>
@@ -591,46 +689,31 @@
       messages.push({ role: 'user', content: userContent.trim() });
       appendBubble('user', userContent.trim());
       saveHistory();
-
-      // Update empty state
       if (messages.length === 1) renderAll();
 
       showTyping();
 
       try {
+        const provider = PROVIDERS[getProvider()];
         const apiMessages = messages.map(m => ({
           role: m.role,
           content: m.content
         }));
 
-        const resp = await fetch('https://api.anthropic.com/v1/messages', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
-            'anthropic-dangerous-direct-browser-access': 'true'
-          },
-          body: JSON.stringify({
-            model: getModel(),
-            max_tokens: 4096,
-            messages: apiMessages
-          })
-        });
+        // Build request using provider-specific format → [url, options]
+        const [url, options] = provider.buildRequest(getModel(), apiMessages);
+        const resp = await fetch(url, options);
 
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({}));
-          throw new Error(err.error?.message || `HTTP ${resp.status}: ${resp.statusText}`);
+          throw new Error(err.error?.message || err.message || `HTTP ${resp.status}`);
         }
 
         const data = await resp.json();
-        const reply = data.content
-          .filter(c => c.type === 'text')
-          .map(c => c.text)
-          .join('\n');
+        const reply = provider.parseResponse(data);
 
-        messages.push({ role: 'assistant', content: reply });
-        appendBubble('ai', reply);
+        messages.push({ role: 'assistant', content: reply || '(空白回复)' });
+        appendBubble('ai', reply || '(空白回复)');
         saveHistory();
       } catch(err) {
         const errMsg = `❌ 出错了：${err.message}`;
@@ -670,7 +753,7 @@
 
     document.getElementById('btnExport').addEventListener('click', () => {
       if (messages.length === 0) { toast('📭 没有可导出的对话'); return; }
-      const text = messages.map(m => `## ${m.role === 'user' ? '🧑 你' : '✨ Claude'}\n\n${m.content}\n`).join('\n---\n\n');
+      const text = messages.map(m => `## ${m.role === 'user' ? '🧑 你' : '✨ AI'}\n\n${m.content}\n`).join('\n---\n\n');
       navigator.clipboard.writeText(text).then(() => toast('📋 已复制到剪贴板'));
     });
 
